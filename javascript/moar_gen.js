@@ -1,12 +1,30 @@
 ﻿(function () {
+    const boundSubmitButtons = new WeakSet();
+    let updaterBound = false;
+
     class AnotherOne {
+        /** @param {string} elemId @param {string} optKey @param {string} fallback @returns {string} */
+        static #readRadioSetting(elemId, optKey, fallback) {
+            const container = document.getElementById(elemId);
+            if (container) {
+                const checked = container.querySelector('input[type="radio"]:checked');
+                if (checked) {
+                    const span = checked.closest("label")?.querySelector("span");
+                    const txt = (span ? span.textContent : checked.value)?.trim();
+                    if (txt) return txt;
+                }
+                const selectedSpan = container.querySelector("label.selected span");
+                if (selectedSpan?.textContent?.trim()) return selectedSpan.textContent.trim();
+            }
+            if (typeof opts === "object" && opts && opts[optKey]) {
+                return String(opts[optKey]).trim();
+            }
+            return fallback;
+        }
+
         /** @returns {string} "Bottom-Right" | "Bottom-Left" | "Top-Right" | "Top-Left" */
         static #parseCorner() {
-            const config_floating = document.getElementById("setting_moar_floating");
-            return config_floating
-                .querySelector("label.selected")
-                .querySelector("span")
-                .textContent.trim();
+            return this.#readRadioSetting("setting_moar_floating", "moar_floating", "Bottom-Right");
         }
 
         /** @param {string} mode @returns {HTMLButtonElement} */
@@ -20,7 +38,7 @@
             moar.removeAttribute("title");
             moar.style.border = "none";
             moar.onclick = () => {
-                if (moar.textContent === "Interrupt") interrupt.click();
+                if (moar.textContent === "Interrupt") interrupt?.click();
                 else generate.click();
             };
             return moar;
@@ -35,7 +53,7 @@
             btn.style.margin = "1em 0em 0em 0em";
 
             const tab = document.getElementById(`tab_${mode}`);
-            tab.appendChild(btn);
+            tab?.appendChild(btn);
         }
 
         /** @param {HTMLButtonElement} btn @param {string} mode */
@@ -46,7 +64,7 @@
             btn.style.left = "10%";
 
             const box = document.getElementById(`${mode}_results`);
-            box.appendChild(btn);
+            box?.appendChild(btn);
         }
 
         /** @param {HTMLButtonElement} btn @param {string} mode */
@@ -65,22 +83,42 @@
             else btn.style.left = "2em";
 
             const tab = document.getElementById(`tab_${mode}`);
-            tab.append(btn);
+            tab?.append(btn);
+        }
+
+        static #syncInterruptStates() {
+            for (const mode of ["txt2img", "img2img", "extras"]) {
+                const btn = document.getElementById(`${mode}_generate_moar`);
+                const interrupt = document.getElementById(`${mode}_interrupt`);
+                if (!btn || !interrupt) continue;
+                try {
+                    if (uiElementIsVisible(interrupt) && btn.textContent === "Generate") {
+                        btn.textContent = "Interrupt";
+                        btn.style.background = getComputedStyle(interrupt).background;
+                    }
+                    if (!uiElementIsVisible(interrupt) && btn.textContent === "Interrupt") {
+                        btn.textContent = "Generate";
+                        btn.style.background = "";
+                    }
+                } catch {
+                    // Reload UI
+                }
+            }
         }
 
         static init() {
             for (const mode of ["txt2img", "img2img", "extras"]) {
-                const prev = document.getElementById(`${mode}_generate_moar`);
-                prev?.remove();
+                document.getElementById(`${mode}_generate_moar`)?.remove();
+            }
 
-                const config_generate = document.getElementById("setting_moar_generate");
-                /** @type {string} - "Off" | "Bottom" | "Result" | "Floating" */
-                const mode_generate = config_generate
-                    .querySelector("label.selected")
-                    .querySelector("span")
-                    .textContent.trim();
+            /** @type {string} - "Off" | "Bottom" | "Result" | "Floating" */
+            const mode_generate = this.#readRadioSetting("setting_moar_generate", "moar_generate", "Off");
+            if (mode_generate === "Off") return;
 
-                if (mode_generate === "Off") return;
+            for (const mode of ["txt2img", "img2img", "extras"]) {
+                const generate = document.getElementById(`${mode}_generate`);
+                const tab = document.getElementById(`tab_${mode}`);
+                if (!generate || !tab) continue;
 
                 const btn = this.#clone(mode);
                 switch (mode_generate) {
@@ -94,29 +132,43 @@
                         this.#fixed(btn, mode);
                         break;
                 }
+            }
 
-                const interrupt = document.getElementById(`${mode}_interrupt`);
-                onAfterUiUpdate(() => {
-                    try {
-                        if (uiElementIsVisible(interrupt) && btn.textContent === "Generate") {
-                            btn.textContent = "Interrupt";
-                            btn.style.background = getComputedStyle(interrupt).background;
-                        }
-                        if (!uiElementIsVisible(interrupt) && btn.textContent === "Interrupt") {
-                            btn.textContent = "Generate";
-                            btn.style.background = "";
-                        }
-                    } catch {
-                        // Reload UI
-                    }
-                });
+            if (!updaterBound) {
+                updaterBound = true;
+                onAfterUiUpdate(() => this.#syncInterruptStates());
             }
         }
     }
 
-    onUiLoaded(() => {
+    const bindSettingsSubmit = () => {
+        const submit = document.getElementById("settings_submit");
+        if (submit && !boundSubmitButtons.has(submit)) {
+            boundSubmitButtons.add(submit);
+            submit.addEventListener("click", () => { AnotherOne.init(); });
+        }
+    };
+
+    const start = () => {
         AnotherOne.init();
-        document.getElementById("settings_submit")
-            .addEventListener("click", () => { AnotherOne.init(); });
-    });
+        bindSettingsSubmit();
+        if (typeof onElementMounted === "function") {
+            onElementMounted("#txt2img_generate, #img2img_generate, #extras_generate", () => AnotherOne.init());
+            onElementMounted("#settings_submit", () => bindSettingsSubmit());
+        }
+        onUiLoaded(() => {
+            AnotherOne.init();
+            bindSettingsSubmit();
+        });
+        window.onUiTabChange?.(() => {
+            AnotherOne.init();
+            bindSettingsSubmit();
+        });
+    };
+
+    if (typeof onOptionsAvailable === "function") {
+        onOptionsAvailable(start);
+    } else {
+        start();
+    }
 })();
